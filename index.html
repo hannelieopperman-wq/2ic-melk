@@ -107,9 +107,12 @@
     <div class="row">
       <button id="pp" class="main" style="font-size:19px;min-height:52px;padding:10px 28px">▶ Start guided play</button>
       <button id="restart">From the start</button>
-      <span style="flex:1"></span>
-      <button data-glevel="chords" class="on">Chords</button>
-      <button data-glevel="melody">Melody</button>
+    </div>
+    <div class="row" style="margin-top:8px" role="group" aria-label="What you play">
+      <span class="small">You play</span>
+      <button data-glevel="chords">1 · Chords</button>
+      <button data-glevel="melody" class="on">2 · Melody</button>
+      <button data-glevel="both">3 · Melody + left hand</button>
     </div>
     <div class="row" style="margin-top:8px" role="group" aria-label="How the song behaves">
       <button data-flow="wait" class="on">Wait for me (learning)</button>
@@ -512,7 +515,8 @@ function playNotes() {
 }
 
 /* ---------- guided play: the song runs, what is coming slides to the line, and what it hears turns green ---------- */
-let guided = 'chords', items = [], shown = '', flow = 'wait', holding = null, heldSince = 0;
+let guided = 'melody', items = [], shown = '', flow = 'wait', holding = null, heldSince = 0;
+const tune = () => guided !== 'chords';
 const listening = () => micOn && (flow === 'wait' || $('judge').checked);
 const HELP = { wait: 'The song stops at each new one until you play it, then carries on. Headphones are not needed.',
   run: 'The song plays straight through. Wear headphones so the microphone hears only your piano, or untick the box and just play.' };
@@ -544,12 +548,12 @@ function scrollScore() {
     const c = CHORDS[key], bx = X(t) - 12;
     o += line(bx, TREBLE - 40, bx, BASS);
     if (key !== last) { o += text(X(t) - 4, 14, c.name, 17, '#22314F', 'font-weight="700" font-family="Segoe UI, sans-serif"'); last = key; }
-    if (guided === 'melody') { const n = dia(c.L); o += ledgers(X(t), n, yB, 18, 26) + glyph(X(t), yB(n), 8, INK, true); }
+    if (tune()) { const n = dia(c.L); o += ledgers(X(t), n, yB, 18, 26) + glyph(X(t), yB(n), 8, INK, true); }
   });
   items.forEach((it, k) => {
     o += '<g id="g' + k + '">';
     const x = X(it.t0);
-    if (guided === 'melody') {
+    if (tune()) {
       const mel = MELODY[it.j], n = dia(mel[2]);
       o += halo(x, yT(n)) + ledgers(x, n, yT, 30, 38) + (SIGN[mel[2] % 12] ? text(x - 17, yT(n) + 4, SIGN[mel[2] % 12], 17) : '') + glyph(x, yT(n), mel[3], INK, n < 34);
     } else {
@@ -566,8 +570,14 @@ function scrollScore() {
 const fmt = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 const noteAt = t => { for (let j = 0; j < MELODY.length; j++) { const [s, d] = MELODY[j]; if (t >= s - 0.04 && t < s + d) return j; if (s > t) break; } return -1; };
 function buildItems() {
-  if (guided === 'melody') items = MELODY.map(([t, d, m], j) => ({ t0: t, t1: t + d, label: NAMES[m % 12], want: [m], j }));
-  else {
+  if (tune()) {
+    let lastBar = -1;
+    items = MELODY.map(([t, d, m, , slot], j) => {
+      const bar = barOfSlot(slot), fresh = bar !== lastBar; lastBar = bar;
+      const left = guided === 'both' && fresh ? [CHORDS[BARS[bar][1]].L] : [];
+      return { t0: t, t1: t + d, label: NAMES[m % 12] + (left.length ? ' with ' + NAMES[left[0] % 12] + ' in the left hand' : ''), want: [m], left, j };
+    });
+  } else {
     items = [];
     BARS.forEach(([t, key], b) => {
       const end = b + 1 < BARS.length ? BARS[b + 1][0] : DUR, last = items[items.length - 1];
@@ -580,8 +590,8 @@ function buildItems() {
   score(false);
 }
 function score(finished) {
-  const hit = items.filter(i => i.state === 'ok').length, gone = items.filter(i => i.state).length, what = guided === 'melody' ? 'notes' : 'chords';
-  $('score').textContent = flow === 'run' && !$('judge').checked ? 'Just play along.' : finished ? 'Klaar! You played ' + hit + ' of ' + items.length + ' ' + what + ' ❤' : gone ? hit + ' of ' + gone + ' ' + what + ' so far' : 'Play each ' + (guided === 'melody' ? 'note' : 'chord') + ' as it reaches the line.';
+  const hit = items.filter(i => i.state === 'ok').length, gone = items.filter(i => i.state).length, what = tune() ? 'notes' : 'chords';
+  $('score').textContent = flow === 'run' && !$('judge').checked ? 'Just play along.' : finished ? 'Klaar! You played ' + hit + ' of ' + items.length + ' ' + what + ' ❤' : gone ? hit + ' of ' + gone + ' ' + what + ' so far' : 'Play each ' + (tune() ? 'note' : 'chord') + ' as it reaches the line.';
 }
 const clearMarks = from => items.forEach(it => { if (it.t1 >= from) { it.state = ''; it.el.classList.remove('ok', 'no'); } });
 function alongFrame() {
@@ -589,11 +599,11 @@ function alongFrame() {
   const t = song.currentTime, i = lineAt(t), b = barAt(t), j = noteAt(t), key = BARS[b][1], c = CHORDS[key];
   $('strip').style.transform = 'translateX(' + (lineX() - t * PPS) + 'px)';
   for (const it of items) it.el.classList.toggle('cur', t >= it.t0 && t < it.t1);
-  const tag = [i, b, guided === 'melody' ? j : '', guided].join();
+  const tag = [i, b, tune() ? j : '', guided].join();
   if (tag !== shown) {
     shown = tag;
     if (guided === 'chords') paint(c.R, [c.L]);
-    else { const m = j >= 0 ? MELODY[j][2] : null, nxt = MELODY.find(x => x[0] > t); paint(m ? [m] : [], [], nxt ? [nxt[2]] : []); }
+    else { const m = j >= 0 ? MELODY[j][2] : null, nxt = MELODY.find(x => x[0] > t); paint(m ? [m] : [], guided === 'both' ? [c.L] : [], nxt ? [nxt[2]] : []); }
     status(song.paused ? 'Press Start' : micOn && $('judge').checked ? 'Listening…' : 'Play along');
   }
   if (!song.paused && flow === 'wait' && micOn) {
@@ -601,7 +611,7 @@ function alongFrame() {
     if (next) {
       holding = next; heldSince = performance.now(); deafUntil = heldSince + 300;
       song.pause(); next.el.classList.add('cur'); $('passit').classList.remove('hide'); $('pp').textContent = '■ Stop';
-      paint(next.want, guided === 'chords' ? [CHORDS[next.key].L] : []);
+      paint(next.want, tune() ? next.left : [CHORDS[next.key].L]);
       $('strip').style.transform = 'translateX(' + (lineX() - next.t0 * PPS) + 'px)';
       status('Your turn: ' + next.label);
     }
@@ -619,7 +629,7 @@ function tick() {
   if (mode === 'learn') { learnTick(); return; }
   if (mode !== 'along') return;
   if (holding) {
-    if (lastOnset > heldSince + 250 && performance.now() - lastOnset < 1500 && matches({ right: holding.want, left: [] }, guided === 'chords')) {
+    if (lastOnset > heldSince + 250 && performance.now() - lastOnset < 1500 && matches({ right: holding.want, left: holding.left || [] }, !tune())) {
       holding.state = 'ok'; holding.el.classList.add('ok'); status('✓ Lekker!', true); score(false); carryOn();
     } else if (performance.now() - lastOnset < 1500 && performance.now() - lastOnset > 500 && lastOnset > heldSince + 250) { const h = heardText(); if (h) status('I hear ' + h + ' · play ' + holding.label); }
     return;
@@ -630,7 +640,7 @@ function tick() {
   if (!it) return;
   const since = (performance.now() - lastOnset) / 1000;
   if (since > 1.2 || t - since * song.playbackRate < it.t0 - 0.35) return;     // the key must have been struck for this one
-  if (matches({ right: it.want, left: [] }, guided === 'chords')) {
+  if (matches({ right: it.want, left: it.left || [] }, !tune())) {
     it.state = 'ok'; it.el.classList.remove('no'); it.el.classList.add('ok'); status('✓ Lekker!', true); score(false);
     setTimeout(() => { if (mode === 'along') status('Listening…'); }, 700);
   }
