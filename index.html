@@ -96,6 +96,7 @@
   <div id="msg" class="note hide"></div>
 
   <section class="card" id="c-words">
+    <div class="row" style="margin-bottom:10px"><button id="whole" class="main">▶ Hear the whole song</button></div>
     <div id="section"></div>
     <div class="line dim" id="prev"></div>
     <div class="line" id="now"></div>
@@ -514,6 +515,52 @@ function playNotes() {
   setTimeout(() => { if (mode === 'learn') showStep(); }, end * 1000 + 500);
 }
 
+/* listen right through: the words, notes and keys follow the singing, then you are back where you were */
+let whole = false, wholeTag = '';
+function wholeFrame() {
+  if (!whole) return;
+  const t = song.currentTime, i = lineAt(t), j = noteAt(t), b = j >= 0 ? barOfSlot(MELODY[j][4]) : barAt(t);
+  const tag = [i, b, j].join();
+  if (tag !== wholeTag) {
+    wholeTag = tag;
+    const key = BARS[b][1], c = CHORDS[key], m = j >= 0 ? MELODY[j][2] : null;
+    words(i);
+    if (levelName === 'chords') {
+      $('staff').innerHTML = staff([b], { current: b, chords: true, first: true });
+      panel(c.name, key, '<div><b>Right hand:</b> ' + c.R.map(noteName).join('  ') + '</div><div><b>Left hand:</b> ' + noteName(c.L) + '</div>');
+      paint(c.R, [c.L]);
+    } else {
+      $('staff').innerHTML = staff(windowOf(b, i), { current: b, note: j, first: true, words: true });
+      panel(m === null ? '' : NAMES[m % 12], key, m === null ? '' : '<div><b>Melody:</b> ' + noteName(m) + '</div>');
+      paint(m === null ? [] : [m], levelName === 'both' ? [c.L] : []);
+    }
+  }
+  $('bar').firstElementChild.style.width = 100 * t / DUR + '%';
+  requestAnimationFrame(wholeFrame);
+}
+function stopWhole() {
+  if (!whole) return;
+  whole = false; song.pause();
+  $('whole').textContent = '▶ Hear the whole song';
+  deafUntil = performance.now() + 600; usedOnset = deafUntil;
+  if (mode === 'learn') showStep();
+}
+function hearWhole() {
+  if (whole) { stopWhole(); return; }
+  clearTimeout(wait); wait = 0; stopAt = null;
+  whole = true; wholeTag = ''; deafUntil = Infinity;
+  song.currentTime = 0; song.playbackRate = 1;
+  song.play().catch(stopWhole);
+  $('whole').textContent = '■ Stop the song';
+  status('Listen…');
+  requestAnimationFrame(wholeFrame);
+}
+$('whole').onclick = hearWhole;
+song.addEventListener('pause', () => { if (whole && song.paused) stopWhole(); });
+/* any other Learn button ends the listen-through first */
+$('c-learn').addEventListener('click', e => { if (e.target.closest('button')) stopWhole(); }, true);
+$('mic').addEventListener('click', () => stopWhole());
+
 /* ---------- guided play: the song runs, what is coming slides to the line, and what it hears turns green ---------- */
 let guided = 'melody', items = [], shown = '', flow = 'wait', holding = null, heldSince = 0;
 const tune = () => guided !== 'chords';
@@ -656,7 +703,7 @@ async function startGuided() {
 
 /* ---------- buttons ---------- */
 function setMode(m) {
-  mode = m; song.pause(); release(); stopAt = null; deafUntil = 0;
+  stopWhole(); mode = m; song.pause(); release(); stopAt = null; deafUntil = 0;
   for (const k of ['learn', 'along', 'sheet']) { $('t-' + k).classList.toggle('on', k === m); $('c-' + k).classList.toggle('hide', k !== m); }
   for (const id of ['play', 'c-staff', 'c-words']) $(id).classList.toggle('hide', m !== 'learn');
   $('c-keys').classList.toggle('hide', m === 'sheet');
@@ -701,7 +748,7 @@ $('judge').onchange = () => { if ($('judge').checked && !song.paused) startMic()
 document.addEventListener('keydown', e => {
   if (e.code !== 'Space' || e.target.tagName === 'INPUT') return;
   e.preventDefault();
-  if (mode === 'along') startGuided(); else if (mode === 'learn') advance();
+  if (mode === 'along') startGuided(); else if (mode === 'learn') { if (whole) stopWhole(); else advance(); }
 });
 
 setMode('learn');
