@@ -114,6 +114,7 @@
       <button data-glevel="chords">1 · Chords</button>
       <button data-glevel="melody" class="on">2 · Melody</button>
       <button data-glevel="both">3 · Melody + left hand</button>
+      <button data-glevel="full">4 · Fuller</button>
     </div>
     <div class="row" style="margin-top:8px" role="group" aria-label="How the song behaves">
       <button data-flow="wait" class="on">Wait for me (learning)</button>
@@ -151,6 +152,7 @@
       <button data-level="chords">1 · Chords</button>
       <button data-level="melody" class="on">2 · Melody</button>
       <button data-level="both">3 · Melody + left hand</button>
+      <button data-level="full">4 · Fuller</button>
     </div>
     <div class="row" style="margin-top:8px">
       <button id="hear">▶ Hear this line sung</button>
@@ -160,13 +162,15 @@
       <button id="nextline">Line ▶</button>
       <button id="skip">Skip note</button>
     </div>
-    <p class="small" style="margin-top:8px">The song waits for you. Play the coloured key; the pale key is the next one.</p>
+    <p class="small" style="margin-top:8px">The song waits for you. Play the coloured keys; the pale key is the next one. Fuller adds a chord note under the tune and a moving left hand.</p>
   </section>
 
   <section class="card hide" id="c-sheet">
     <div class="row">
       <button id="print" class="main">Print</button>
-      <span class="small">The whole song: the melody on top, the chord's bass note below.</span>
+      <button data-sheet="full" class="on">Fuller</button>
+      <button data-sheet="simple">Simple</button>
+      <span class="small">The whole song: right hand on top, left hand below.</span>
     </div>
     <div id="sheet"></div>
   </section>
@@ -285,10 +289,11 @@ function staff(bars, opts = {}) {
   bars.forEach((b, i) => {
     const x0 = head + i * mw, [, key, slot] = BARS[b], c = CHORDS[key];
     o += line(x0 + mw, TREBLE - 40, x0 + mw, BASS) + text(x0 + 10, 12, c.name, 15, b === opts.current ? ROSE : '#22314F', 'font-weight="700" font-family="Segoe UI, sans-serif"');
-    const bass = dia(c.L);
-    o += ledgers(x0 + 24, bass, yB, 18, 26) + glyph(x0 + 24, yB(bass), 8, INK, true);
+    const bass = dia(c.L), at = k => x0 + 24 + k * (mw - 36) / 8;
+    const walk = opts.full ? FULL.filter(e => e.bar === b) : [];
+    if (!walk.length) o += ledgers(x0 + 24, bass, yB, 18, 26) + glyph(x0 + 24, yB(bass), 8, INK, true);
+    else walk.forEach(e => e.left.forEach(m => o += bassNote(at(e.k), m, 2, b === opts.current && e.k === opts.k ? ROSE : INK)));
     if (opts.chords) { c.R.forEach(m => { const n = dia(m); o += ledgers(x0 + mw / 2, n, yT, 30, 38) + glyph(x0 + mw / 2, yT(n), 8, b === opts.current ? ROSE : INK, true); }); return; }
-    const at = k => x0 + 24 + k * (mw - 36) / 8;
     let pos = 0;
     MELODY.forEach((mel, j) => {
       const k = mel[4] - slot;
@@ -296,6 +301,8 @@ function staff(bars, opts = {}) {
       if (k > pos) o += rest(at(pos), k - pos);
       const len = Math.min(mel[3], 8 - k), n = dia(mel[2]), x = at(k), colour = j === opts.note ? ROSE : INK;
       if (j === opts.note) o += '<circle cx="' + x + '" cy="' + yT(n) + '" r="11" fill="#FFD3CD"/>';
+      const extra = opts.full && FULL.find(e => e.j === j);
+      if (extra && extra.harm !== null) o += under2(x, extra.harm, mel[2], len, colour, n < 34);
       o += ledgers(x, n, yT, 30, 38) + (SIGN[mel[2] % 12] ? text(x - 17, yT(n) + 4, SIGN[mel[2] % 12], 17, colour) : '') + glyph(x, yT(n), len, colour, n < 34);
       pos = k + len;
     });
@@ -308,12 +315,39 @@ function staff(bars, opts = {}) {
   return o + '</svg>';
 }
 const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
+/* the fuller arrangement: a chord note under the tune on beats 1 and 3, and a left hand that walks low note, fifth, octave, fifth */
+const WALK = { Eb: [39, 46, 51, 46], Gm: [43, 50, 55, 50], Cm: [36, 43, 48, 43], Ab: [44, 51, 56, 51] };
+const under = (m, key) => { const pcs = CHORDS[key].R.map(x => x % 12); for (let h = m - 3; h >= 55; h--) if (pcs.includes(h % 12) && dia(m) - dia(h) >= 2) return h; return null; };
+const FULL = [];
+BARS.forEach(([t, key, slot], b) => {
+  const mine = range(0, MELODY.length - 1).filter(j => MELODY[j][4] >= slot && MELODY[j][4] < slot + 8);
+  if (!mine.length) return;
+  const len = (b + 1 < BARS.length ? BARS[b + 1][0] : DUR) - t, halves = new Set();
+  for (let k = 0; k < 8; k++) {
+    const j = mine.find(x => MELODY[x][4] - slot === k), left = k % 2 ? [] : [WALK[key][k / 2]];
+    if (j === undefined && !left.length) continue;
+    const m = j === undefined ? null : MELODY[j][2];
+    let harm = null;
+    if (m !== null && !halves.has(k >> 2)) { halves.add(k >> 2); harm = under(m, key); }
+    FULL.push({ t: j === undefined ? t + k * len / 8 : MELODY[j][0], bar: b, k, key, j, m, harm, left });
+  }
+});
+const rightOf = e => [e.harm, e.m].filter(x => x !== null);
+const evAt = t => { let i = -1; while (i + 1 < FULL.length && FULL[i + 1].t <= t + 0.04) i++; return i >= 0 && t < FULL[i].t + 0.7 ? FULL[i] : null; };
+const bassNote = (x, m, len, colour) => { const n = dia(m); return ledgers(x, n, yB, 18, 26) + glyph(x, yB(n), len, colour, n < 22); };
+/* the second note in the right hand shares the stem of the tune */
+function under2(x, m, top, len, colour, up) {
+  const n = dia(m), y = yT(n), sx = up ? x + 5.6 : x - 5.6;
+  return ledgers(x, n, yT, 30, 38) + '<ellipse cx="' + x + '" cy="' + y + '" rx="6.2" ry="4.5" fill="' + (len >= 4 ? 'none' : colour) + '" stroke="' + colour + '" stroke-width="' + (len >= 4 ? 2.2 : 1) + '" transform="rotate(-18 ' + x + ' ' + y + ')"/>'
+    + (len < 8 ? line(sx, y, sx, yT(dia(top)), colour, 1.4) : '');
+}
 /* three bars at a time, counted from the first bar of the line, containing bar b */
 function windowOf(b, line) {
   const ns = notesOfLine(line), from = ns.length ? barOfSlot(MELODY[ns[0]][4]) : barAt(TIMES[line]);
   const start = b >= from ? from + Math.floor((b - from) / 3) * 3 : b;
   return range(start, Math.min(BARS.length - 1, start + 2));
 }
+let sheetFull = true;
 function drawSheet() {
   let html = '', section = '';
   const first = barOfSlot(MELODY[0][4]), lastBar = barOfSlot(MELODY[MELODY.length - 1][4]);
@@ -322,7 +356,7 @@ function drawSheet() {
     const names = LINES.map((l, i) => [l.section, i]).filter(([, i]) => { const m = MELODY.find(x => lineAt(x[0]) === i); return m && barOfSlot(m[4]) >= b && barOfSlot(m[4]) <= bars[bars.length - 1]; }).map(x => x[0]);
     const fresh = names.find(n => n !== section);
     if (fresh) { html += '<h2>' + fresh + '</h2>'; section = names[names.length - 1]; }
-    html += '<div class="system">' + staff(bars, { words: true, slots: 4, first: b === first }) + '</div>';
+    html += '<div class="system">' + staff(bars, { words: true, slots: 4, first: b === first, full: sheetFull }) + '</div>';
   }
   $('sheet').innerHTML = html;
 }
@@ -417,10 +451,10 @@ function matches(want, anyShape) {
     const up = (held.size ? [...held] : [...detect().notes.keys()]).filter(h => h >= 52).map(h => h % 12);
     return want.right.every(m => up.includes(m % 12));
   }
-  if (held.size) return want.right.every(m => held.has(m)) && want.left.every(m => [...held].some(h => h % 12 === m % 12 && h < 53));
+  if (held.size) return want.right.every(m => held.has(m)) && want.left.every(m => [...held].some(h => h % 12 === m % 12 && h < Math.max(53, m + 2)));
   const { notes, max } = detect();
   return want.right.every(m => notes.has(m) && notes.get(m) > max * (want.right.length === 1 ? 0.3 : 0.1))
-    && want.left.every(m => [...notes.keys()].some(h => h % 12 === m % 12 && h < 53));
+    && want.left.every(m => [...notes.keys()].some(h => h % 12 === m % 12 && h < Math.max(53, m + 2)));
 }
 const heardText = () => (held.size ? [...held] : [...detect().notes.keys()].slice(0, 5)).sort((a, b) => a - b).map(noteName).join(' ');
 function loop() {
@@ -440,6 +474,7 @@ function loop() {
 let mode = 'learn', levelName = 'melody', steps = [], at = 0, good = 0, wait = 0, usedOnset = -1e9;
 function buildSteps() {
   if (levelName === 'chords') { steps = []; LINES.forEach((l, i) => chordsOfLine(i).forEach(k => steps.push({ line: i, key: k }))); return; }
+  if (levelName === 'full') { steps = FULL.map(e => ({ line: lineAt(e.t), key: e.key, note: e.j, bar: e.bar, ev: e })); return; }
   let lastBar = -1;
   steps = MELODY.map((m, j) => {
     const bar = barOfSlot(m[4]), fresh = bar !== lastBar; lastBar = bar;
@@ -450,7 +485,12 @@ function showStep() {
   const s = steps[at], c = CHORDS[s.key];
   words(s.line);
   $('bar').firstElementChild.style.width = 100 * at / steps.length + '%';
-  if (s.note == null) {
+  if (s.ev) {
+    const e = s.ev, right = rightOf(e), nxt = steps[at + 1] && steps[at + 1].ev;
+    $('staff').innerHTML = staff(windowOf(s.bar, s.line), { current: s.bar, note: e.j, k: e.k, full: true, first: true, words: true });
+    panel(NAMES[(e.m === null ? e.left[0] : e.m) % 12], s.key, (right.length ? '<div><b>Right hand:</b> ' + right.map(noteName).join('  ') + '</div>' : '') + (e.left.length ? '<div><b>Left hand:</b> ' + noteName(e.left[0]) + '</div>' : ''));
+    paint(right, e.left, nxt && nxt.m !== null && nxt.m !== e.m ? [nxt.m] : []);
+  } else if (s.note == null) {
     let bar = barAt(TIMES[s.line] + 0.35);
     while (bar + 1 < BARS.length && BARS[bar][1] !== s.key) bar++;
     $('staff').innerHTML = staff(range(bar, bar), { current: bar, chords: true, first: true });
@@ -474,11 +514,11 @@ function learnTick() {
   if (wait) return;
   const s = steps[at], c = CHORDS[s.key];
   if (!(lastOnset > usedOnset && performance.now() - lastOnset < 1500)) return;
-  const want = s.note == null ? { right: c.R, left: [] } : { right: [MELODY[s.note][2]], left: levelName === 'both' && s.fresh ? [c.L] : [] };
+  const want = s.ev ? { right: s.ev.m === null ? [] : [s.ev.m], left: s.ev.left } : s.note == null ? { right: c.R, left: [] } : { right: [MELODY[s.note][2]], left: levelName === 'both' && s.fresh ? [c.L] : [] };
   good = matches(want) ? good + 1 : 0;
   if (good >= 2) {
     usedOnset = lastOnset;
-    paint(want.right, want.left, [], true);
+    paint(s.ev ? rightOf(s.ev) : want.right, want.left, [], true);
     status('✓ Lekker!', true);
     wait = setTimeout(() => { wait = 0; advance(); }, 110);
   } else if (performance.now() - lastOnset > 450) { const h = heardText(); if (h) status('I hear ' + h); }
@@ -496,21 +536,25 @@ function hearLine() {
 }
 song.addEventListener('timeupdate', () => { if (mode === 'learn' && stopAt && song.currentTime >= stopAt) { song.pause(); stopAt = null; } });
 function playNotes() {
-  const ns = notesOfLine(steps[at].line); if (!ns.length) return;
+  const evs = levelName === 'full' ? FULL.filter(e => lineAt(e.t) === steps[at].line) : null;
+  const ns = evs ? evs.flatMap(e => [...(e.m === null ? [] : [[e.t, MELODY[e.j][1], e.m]]), ...(e.harm === null ? [] : [[e.t, MELODY[e.j][1], e.harm, 0.6]]), ...e.left.map(m => [e.t, 0.55, m, 0.8])])
+    : notesOfLine(steps[at].line).map(j => MELODY[j]);
+  if (!ns.length) return;
   audio(); ctx.resume();
-  const t0 = ctx.currentTime + 0.08, from = MELODY[ns[0]][0];
+  const t0 = ctx.currentTime + 0.08, from = ns[0][0];
   let end = 0;
-  ns.forEach(j => {
-    const [t, d, m] = MELODY[j], when = t0 + t - from;
+  ns.forEach(([t, d, m, loud]) => {
+    const soft = evs ? loud || 1 : 1, when = t0 + t - from;
     [[1, 0.22], [2, 0.07], [3, 0.03]].forEach(([h, v]) => {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.frequency.value = freq(m) * h;
-      g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(v, when + 0.012); g.gain.exponentialRampToValueAtTime(0.001, when + Math.max(0.25, d) + 0.25);
+      g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(v * soft, when + 0.012); g.gain.exponentialRampToValueAtTime(0.001, when + Math.max(0.25, d) + 0.25);
       o.connect(g); g.connect(ctx.destination); o.start(when); o.stop(when + Math.max(0.25, d) + 0.3);
     });
     end = Math.max(end, t - from + d);
-    setTimeout(() => { if (mode === 'learn') paint([m]); }, (when - ctx.currentTime) * 1000);
+    if (!evs) setTimeout(() => { if (mode === 'learn') paint([m]); }, (when - ctx.currentTime) * 1000);
   });
+  if (evs) evs.forEach(e => setTimeout(() => { if (mode === 'learn') paint(rightOf(e), e.left); }, (t0 + e.t - from - ctx.currentTime) * 1000));
   deafUntil = performance.now() + end * 1000 + 700;
   setTimeout(() => { if (mode === 'learn') showStep(); }, end * 1000 + 500);
 }
@@ -520,12 +564,17 @@ let whole = false, wholeTag = '';
 function wholeFrame() {
   if (!whole) return;
   const t = song.currentTime, i = lineAt(t), j = noteAt(t), b = j >= 0 ? barOfSlot(MELODY[j][4]) : barAt(t);
-  const tag = [i, b, j].join();
+  const e = levelName === 'full' ? evAt(t) : null;
+  const tag = [i, b, j, e ? e.t : ''].join();
   if (tag !== wholeTag) {
     wholeTag = tag;
     const key = BARS[b][1], c = CHORDS[key], m = j >= 0 ? MELODY[j][2] : null;
     words(i);
-    if (levelName === 'chords') {
+    if (levelName === 'full') {
+      $('staff').innerHTML = staff(windowOf(b, i), { current: b, note: j, k: e ? e.k : -1, full: true, first: true, words: true });
+      panel(e && e.m !== null ? NAMES[e.m % 12] : '', key, e ? (e.m === null ? '' : '<div><b>Right hand:</b> ' + rightOf(e).map(noteName).join('  ') + '</div>') + (e.left.length ? '<div><b>Left hand:</b> ' + noteName(e.left[0]) + '</div>' : '') : '');
+      paint(e ? rightOf(e) : [], e ? e.left : []);
+    } else if (levelName === 'chords') {
       $('staff').innerHTML = staff([b], { current: b, chords: true, first: true });
       panel(c.name, key, '<div><b>Right hand:</b> ' + c.R.map(noteName).join('  ') + '</div><div><b>Left hand:</b> ' + noteName(c.L) + '</div>');
       paint(c.R, [c.L]);
@@ -595,12 +644,19 @@ function scrollScore() {
     const c = CHORDS[key], bx = X(t) - 12;
     o += line(bx, TREBLE - 40, bx, BASS);
     if (key !== last) { o += text(X(t) - 4, 14, c.name, 17, '#22314F', 'font-weight="700" font-family="Segoe UI, sans-serif"'); last = key; }
-    if (tune()) { const n = dia(c.L); o += ledgers(X(t), n, yB, 18, 26) + glyph(X(t), yB(n), 8, INK, true); }
+    if (tune() && !(guided === 'full' && FULL.some(e => e.bar === b))) { const n = dia(c.L); o += ledgers(X(t), n, yB, 18, 26) + glyph(X(t), yB(n), 8, INK, true); }
   });
   items.forEach((it, k) => {
     o += '<g id="g' + k + '">';
     const x = X(it.t0);
-    if (tune()) {
+    if (guided === 'full') {
+      const e = it.ev;
+      if (e.m !== null) {
+        const mel = MELODY[e.j], n = dia(e.m);
+        o += halo(x, yT(n)) + (e.harm === null ? '' : under2(x, e.harm, e.m, mel[3], INK, n < 34)) + ledgers(x, n, yT, 30, 38) + (SIGN[e.m % 12] ? text(x - 17, yT(n) + 4, SIGN[e.m % 12], 17) : '') + glyph(x, yT(n), mel[3], INK, n < 34);
+      }
+      e.left.forEach(m => o += halo(x, yB(dia(m))) + bassNote(x, m, 2, INK));
+    } else if (tune()) {
       const mel = MELODY[it.j], n = dia(mel[2]);
       o += halo(x, yT(n)) + ledgers(x, n, yT, 30, 38) + (SIGN[mel[2] % 12] ? text(x - 17, yT(n) + 4, SIGN[mel[2] % 12], 17) : '') + glyph(x, yT(n), mel[3], INK, n < 34);
     } else {
@@ -617,7 +673,10 @@ function scrollScore() {
 const fmt = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 const noteAt = t => { for (let j = 0; j < MELODY.length; j++) { const [s, d] = MELODY[j]; if (t >= s - 0.04 && t < s + d) return j; if (s > t) break; } return -1; };
 function buildItems() {
-  if (tune()) {
+  if (guided === 'full') {
+    items = FULL.map((e, i) => ({ t0: e.t, t1: FULL[i + 1] ? Math.min(FULL[i + 1].t, e.t + 0.6) : e.t + 0.6, want: e.m === null ? [] : [e.m], left: e.left, harm: e.harm, j: e.j, ev: e,
+      label: e.m === null ? NAMES[e.left[0] % 12] + ' in the left hand' : NAMES[e.m % 12] + (e.left.length ? ' with ' + NAMES[e.left[0] % 12] + ' in the left hand' : '') }));
+  } else if (tune()) {
     let lastBar = -1;
     items = MELODY.map(([t, d, m, , slot], j) => {
       const bar = barOfSlot(slot), fresh = bar !== lastBar; lastBar = bar;
@@ -646,10 +705,12 @@ function alongFrame() {
   const t = song.currentTime, i = lineAt(t), b = barAt(t), j = noteAt(t), key = BARS[b][1], c = CHORDS[key];
   $('strip').style.transform = 'translateX(' + (lineX() - t * PPS) + 'px)';
   for (const it of items) it.el.classList.toggle('cur', t >= it.t0 && t < it.t1);
-  const tag = [i, b, tune() ? j : '', guided].join();
+  const cur = guided === 'full' ? items.findIndex(x => t >= x.t0 && t < x.t1) : -1;
+  const tag = [i, b, tune() ? j : '', cur, guided].join();
   if (tag !== shown) {
     shown = tag;
     if (guided === 'chords') paint(c.R, [c.L]);
+    else if (guided === 'full') paint(cur >= 0 ? rightOf(items[cur].ev) : [], cur >= 0 ? items[cur].left : []);
     else { const m = j >= 0 ? MELODY[j][2] : null, nxt = MELODY.find(x => x[0] > t); paint(m ? [m] : [], guided === 'both' ? [c.L] : [], nxt ? [nxt[2]] : []); }
     status(song.paused ? 'Press Start' : micOn && $('judge').checked ? 'Listening…' : 'Play along');
   }
@@ -658,7 +719,7 @@ function alongFrame() {
     if (next) {
       holding = next; heldSince = performance.now(); deafUntil = heldSince + 300;
       song.pause(); next.el.classList.add('cur'); $('passit').classList.remove('hide'); $('pp').textContent = '■ Stop';
-      paint(next.want, tune() ? next.left : [CHORDS[next.key].L]);
+      paint(next.ev ? rightOf(next.ev) : next.want, tune() ? next.left : [CHORDS[next.key].L]);
       $('strip').style.transform = 'translateX(' + (lineX() - next.t0 * PPS) + 'px)';
       status('Your turn: ' + next.label);
     }
@@ -715,6 +776,11 @@ $('t-learn').onclick = () => setMode('learn');
 $('t-along').onclick = () => setMode('along');
 $('t-sheet').onclick = () => setMode('sheet');
 $('print').onclick = () => window.print();
+document.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => {
+  sheetFull = b.dataset.sheet === 'full';
+  document.querySelectorAll('[data-sheet]').forEach(x => x.classList.toggle('on', x === b));
+  drawSheet();
+});
 $('mic').onclick = () => startMic().then(() => { if (micOn && mode === 'learn') showStep(); });
 document.querySelectorAll('[data-level]').forEach(b => b.onclick = () => {
   const line = steps[at] ? steps[at].line : 0;
